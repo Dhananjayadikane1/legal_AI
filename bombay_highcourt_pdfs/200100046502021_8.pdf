@@ -1,0 +1,145 @@
+<html xmlns="http://www.w3.org/1999/xhtml">
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
+<meta http-equiv="refresh" content="3;URL=../index.php">
+<HEAD>
+
+ <TITLE>File Not Found</TITLE>
+
+  
+<script type = "text/javascript" >
+
+(function (global) {
+
+	if(typeof (global) === "undefined")
+	{
+		throw new Error("window is undefined");
+	}
+
+    var _hash = "!";
+    var noBackPlease = function () {
+        global.location.href += "#";
+
+		// making sure we have the fruit available for juice....
+		// 50 milliseconds for just once do not cost much (^__^)
+        global.setTimeout(function () {
+            global.location.href += "!";
+        }, 50);
+    };
+	
+	// Earlier we had setInerval here....
+    global.onhashchange = function () {
+        if (global.location.hash !== _hash) {
+            global.location.hash = _hash;
+        }
+    };
+
+    global.onload = function () {
+        
+		noBackPlease();
+
+		// disables backspace on page except on input fields and textarea..
+		document.body.onkeydown = function (e) {
+            var elm = e.target.nodeName.toLowerCase();
+            if (e.which === 8 && (elm !== 'input' && elm  !== 'textarea')) {
+                e.preventDefault();
+            }
+            // stopping event bubbling up the DOM tree..
+            e.stopPropagation();
+        };
+		
+    };
+
+})(window);
+</script>
+ <style type="text/css">
+     
+    .btn-back {
+    border: 1px solid #aaa;
+    float: right;
+    clear: both;
+    position: fixed;
+    right: 5px;
+    background-color: #7FE3D6;
+}
+.btn-back-query {
+	 border: 1px solid #aaa;
+    float: right;
+    clear: both;
+    position: fixed;
+    right: 5px;
+    background-color: #7FE3D6;
+    top: 36%;	
+}
+
+.btn{
+    display: inline-block;
+    font-weight: 400;
+    text-align: center;
+    white-space: nowrap;
+    vertical-align: middle;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+    border: 1px solid transparent;
+        border-top-color: transparent;
+        border-right-color: transparent;
+        border-bottom-color: transparent;
+        border-left-color: transparent;
+    padding: .375rem .75rem;
+    font-size: 1rem;
+    line-height: 1.5;
+    border-radius: .25rem;
+    transition: color .15s ease-in-out,background-color .15s ease-in-out,border-color .15s ease-in-out,box-shadow .15s ease-in-out;
+}
+
+
+
+    </style>
+</HEAD>
+<body>
+   <BLOCKQUOTE> 
+ <P>&nbsp;</P>
+  <DIV ALIGN="center">
+<a class='btn btn-back' href='../index.php'>&#171; Back</a>
+
+     <TABLE WIDTH="400" BORDER="0" CELLSPACING="0" CELLPADDING="0">
+	<TR BGCOLOR="#999999">
+	 <TD>
+
+			<TABLE WIDTH="400" BORDER="0" CELLSPACING="1" CELLPADDING="5" ALIGN="center">
+				<TR BGCOLOR="#990000">
+					<TD COLSPAN="2">
+ 
+						<DIV ALIGN="left">
+							<FONT COLOR="#FFFFFF" SIZE="3"><B><FONT FACE="Arial, Helvetica, sans-serif">Validation Error...</FONT> </B> </FONT>
+						</DIV>
+					</TD>
+
+				</TR>
+				<TR>
+					<TD BGCOLOR="#FFFFFF" COLSPAN="2" VALIGN="middle">
+						<TABLE WIDTH="100%" BORDER="0">
+							<TR>
+								<TD>
+									<IMG SRC="./warning.gif" WIDTH="40" HEIGHT="40" ALIGN="middle">
+									</TD>
+									<TD>
+
+										<FONT SIZE="2" FACE="Arial, Helvetica, sans-serif">
+ 
+Sorry!<br>											Invalid inputs given.</FONT> 
+									</TD>
+								</TR>
+							</TABLE>
+						</TD>
+					</TR>
+				</TABLE>
+
+			</TD>
+		</TR>
+	</TABLE>
+  </DIV>
+</BLOCKQUOTE>
+</body>
+</html>
