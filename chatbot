@@ -1,0 +1,189 @@
+# ================================================================
+# ⚖️ LEGAL AI CHATBOT - Databricks Memory-Optimized Version
+# ================================================================
+
+# --- Imports ---
+import os
+import time
+import faiss
+import fitz  # PyMuPDF
+import pandas as pd
+import numpy as np
+from tqdm import tqdm
+from datetime import datetime
+from sentence_transformers import SentenceTransformer
+from transformers import pipeline
+from pyspark.sql import SparkSession
+from rapidfuzz import fuzz
+
+# --- Spark Session ---
+spark = SparkSession.builder.appName("LegalAI_Chatbot").getOrCreate()
+
+# --- Paths & Config ---
+pdf_folder = "/Volumes/workspace/smaple_pdf/pdf"
+delta_table = "workspace.legal_ai.legal_chunks_with_embeddings"
+chat_log_table = "workspace.legal_ai.chat_history"
+
+faiss_index_tmp = "/tmp/legal_ai/faiss_index.index"
+faiss_index_volume = "/Volumes/workspace/legal_ai/faiss_index.index"
+os.makedirs(os.path.dirname(faiss_index_tmp), exist_ok=True)
+os.makedirs(os.path.dirname(faiss_index_volume), exist_ok=True)
+
+batch_size = 10  # process PDFs in batches
+
+# --- Models ---
+embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+qa_model = pipeline("text2text-generation", model="google/flan-t5-small")
+
+# ================================================================
+# Step 1: PDF Chunking
+# ================================================================
+def extract_text_from_pdf(pdf_path):
+    doc = fitz.open(pdf_path)
+    text_by_page = [page.get_text("text") for page in doc]
+    return text_by_page
+
+def split_text(text, max_len=800, overlap=100):
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + max_len)
+        chunks.append(text[start:end])
+        start += (max_len - overlap)
+    return chunks
+
+def process_pdf(file):
+    pdf_path = os.path.join(pdf_folder, file)
+    pages = extract_text_from_pdf(pdf_path)
+    chunks = []
+    for i, page_text in enumerate(pages):
+        paragraphs = page_text.split("\n\n")
+        for p in paragraphs:
+            if len(p.strip()) > 80:
+                char_chunks = split_text(p)
+                for c in char_chunks:
+                    chunks.append({
+                        "file_name": file,
+                        "chunk_index": i + 1,
+                        "chunk_text": c
+                    })
+    return chunks
+
+# ================================================================
+# Step 2: Incremental Embeddings & Delta Storage
+# ================================================================
+all_files = [f for f in os.listdir(pdf_folder) if f.endswith(".pdf")]
+chunk_id_counter = 0
+
+for i in range(0, len(all_files), batch_size):
+    batch_files = all_files[i:i+batch_size]
+    batch_chunks = []
+    for f in batch_files:
+        batch_chunks.extend(process_pdf(f))
+
+    if len(batch_chunks) == 0:
+        continue
+
+    # Embeddings
+    texts = [c["chunk_text"] for c in batch_chunks]
+    embeddings = embedding_model.encode(texts, show_progress_bar=True)
+
+    # Add IDs
+    for idx, c in enumerate(batch_chunks):
+        c["embedding"] = embeddings[idx].tolist()
+        c["chunk_id"] = chunk_id_counter
+        chunk_id_counter += 1
+
+    # Save batch to Delta
+    df = pd.DataFrame(batch_chunks)
+    sdf = spark.createDataFrame(df)
+    sdf.write.format("delta").mode("append").saveAsTable(delta_table)
+    print(f"💾 Saved batch {i//batch_size + 1} to Delta ({len(batch_chunks)} chunks)")
+
+# ================================================================
+# Step 3: FAISS Index Build / Load Incrementally
+# ================================================================
+def save_faiss_index_safe(index, path1, path2):
+    try:
+        faiss.write_index(index, path2)
+        print(f"💾 FAISS index saved to {path2}")
+    except Exception:
+        faiss.write_index(index, path1)
+        print(f"💾 FAISS index saved to {path1}")
+
+def load_faiss_index_safe(path1, path2):
+    if os.path.exists(path2):
+        return faiss.read_index(path2)
+    elif os.path.exists(path1):
+        return faiss.read_index(path1)
+    else:
+        return None
+
+# Load chunks from Delta in batches for indexing
+sdf = spark.table(delta_table)
+df = sdf.toPandas()
+embeddings_matrix = np.vstack(df["embedding"].to_numpy())
+
+index = load_faiss_index_safe(faiss_index_tmp, faiss_index_volume)
+if index is None:
+    index = faiss.IndexFlatL2(embeddings_matrix.shape[1])
+
+index.add(embeddings_matrix.astype(np.float32))
+save_faiss_index_safe(index, faiss_index_tmp, faiss_index_volume)
+print("✅ FAISS index ready!")
+
+# ================================================================
+# Step 4: Hybrid Semantic + Keyword Search
+# ================================================================
+def hybrid_search(query, top_k=5):
+    query_emb = embedding_model.encode([query])
+    D, I = index.search(query_emb.astype(np.float32), top_k)
+    # Flatten and filter out-of-bounds indices
+    valid_indices = [idx for idx in I[0] if 0 <= idx < len(df)]
+    if not valid_indices:
+        return pd.DataFrame(columns=df.columns)
+    faiss_results = df.iloc[valid_indices].copy()
+    keyword_scores = [fuzz.token_sort_ratio(query, t) for t in faiss_results["chunk_text"]]
+    faiss_results["hybrid_score"] = (1 - D[0][:len(valid_indices)]) * 0.7 + np.array(keyword_scores) * 0.3
+    return faiss_results.sort_values("hybrid_score", ascending=False).head(3)
+
+# ================================================================
+# Step 5: Generate Answer
+# ================================================================
+def generate_answer(query):
+    results = hybrid_search(query)
+    context = " ".join(results["chunk_text"].tolist())
+    prompt = f"Answer the legal question accurately from the context:\n{context}\nQuestion: {query}"
+    response = qa_model(prompt, max_length=200, do_sample=False)
+    return response[0]['generated_text'], results["chunk_text"].tolist()
+
+# ================================================================
+# Step 6: Chat Logging Function
+# ================================================================
+def log_chat(query, answer, top_chunks, response_time):
+    df = pd.DataFrame([{
+        "query": query,
+        "answer": answer,
+        "top_chunks": " | ".join(top_chunks),
+        "response_time": response_time,
+        "timestamp": datetime.now()
+    }])
+    sdf = spark.createDataFrame(df)
+    sdf.write.format("delta").mode("append").saveAsTable(chat_log_table)
+
+# ================================================================
+# Step 7: Interactive Chatbot
+# ================================================================
+print("\n💬 Legal AI Chatbot Ready! Type 'exit' to quit.\n")
+while True:
+    query = input("Ask a legal question: ")
+    if query.lower() in ["exit", "quit"]:
+        print("Exiting chatbot.")
+        break
+    start = time.time()
+    answer, top_chunks = generate_answer(query)
+    end = time.time()
+    print(f"\nAnswer: {answer}")
+    print(f"Response Time: {end - start:.2f}s")
+    print("-"*80)
+    log_chat(query, answer, top_chunks, end - start)
